@@ -40,7 +40,7 @@ export function HomeView({ lang, projects, sites, templates, onNavigate, onUseTe
           </div>
         </div>
         <div className="hero-media">
-          <img src="/images/hero-showcase.jpg" alt="EBDaa Tech Workspace" />
+          <img src="./images/hero-showcase.jpg" alt="EBDaa Tech Workspace" />
         </div>
       </section>
 

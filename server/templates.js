@@ -7,7 +7,7 @@ export const STARTER_TEMPLATES = [
     description_ar: 'متجر تقني عربي متكامل بسلة تسوق تفاعلية، تصفية المنتجات، وتصميم متجاوب.',
     description_en: 'Arabic tech store with interactive shopping cart, filters, and responsive grid.',
     price: 0,
-    thumbnail: '/images/template-ecommerce.jpg',
+    thumbnail: './images/template-ecommerce.jpg',
     author_name: 'إبداع تك | EBDaa Tech',
     files: [
       {
@@ -175,7 +175,7 @@ updateCart();`
     description_ar: 'صفحة هبوط احترافية لمنصة سحابية مع إحصائيات وبطاقات خطط التسعير.',
     description_en: 'Professional cloud SaaS landing page with KPI cards and pricing tiers.',
     price: 0,
-    thumbnail: '/images/template-saas.jpg',
+    thumbnail: './images/template-saas.jpg',
     author_name: 'إبداع تك | EBDaa Tech',
     files: [
       {
@@ -264,7 +264,7 @@ body { font-family: 'Cairo', system-ui, sans-serif; background: #090b12; color: 
     description_ar: 'موقع شخصي أنيق للمبرمجين والمصممين لعرض المشاريع والمهارات والتواصل.',
     description_en: 'Sleek developer portfolio featuring projects, skills, and contact section.',
     price: 0,
-    thumbnail: '/images/template-portfolio.jpg',
+    thumbnail: './images/template-portfolio.jpg',
     author_name: 'إبداع تك | EBDaa Tech',
     files: [
       {
@@ -318,7 +318,7 @@ body { font-family: 'Cairo', system-ui, sans-serif; background: #0c0f16; color: 
     description_ar: 'مشروع جاهز لتعلم وتشغيل أكواد Python وSQL وJavaScript وJSON داخل المحرر.',
     description_en: 'Multi-language sandbox starter with Python, SQL, JavaScript, and JSON.',
     price: 0,
-    thumbnail: '/images/hero-showcase.jpg',
+    thumbnail: './images/hero-showcase.jpg',
     author_name: 'إبداع تك | EBDaa Tech',
     files: [
       {

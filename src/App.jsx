@@ -17,6 +17,10 @@ import {
   DashboardView, FileManagerView, TemplatesView, AccountView, SettingsView, HelpCenterView, AdminPanelView
 } from './views/SecondaryViews';
 
+import { STARTER_TEMPLATES } from '../server/templates.js';
+
+const STATIC_TEMPLATES = STARTER_TEMPLATES.map((t) => ({ ...t, fileCount: t.files.length }));
+
 export default function App() {
   const [view, setView] = useState('home');
   const [lang, setLang] = useState(() => localStorage.getItem('ebdaa_lang') || 'ar');
@@ -25,7 +29,7 @@ export default function App() {
 
   const [user, setUser] = useState(null);
   const [authModal, setAuthModal] = useState(false);
-  const [templates, setTemplates] = useState([]);
+  const [templates, setTemplates] = useState(STATIC_TEMPLATES);
   const [projects, setProjects] = useState([]);
   const [sites, setSites] = useState([]);
   const [activeProject, setActiveProject] = useState(null);
@@ -54,7 +58,11 @@ export default function App() {
   }, [theme]);
 
   useEffect(() => {
-    api('/api/templates').then((r) => setTemplates(r.templates || [])).catch(() => {});
+    api('/api/templates')
+      .then((r) => {
+        if (r.templates?.length) setTemplates(r.templates);
+      })
+      .catch(() => setTemplates(STATIC_TEMPLATES));
   }, []);
 
   const loadUserWorkspace = useCallback(async () => {
