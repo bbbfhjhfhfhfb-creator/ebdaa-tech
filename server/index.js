@@ -10,7 +10,6 @@ import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { db, initDatabase, uid, logAudit, notify, PUBLISHED_DIR, USER_DB_DIR, UPLOADS_DIR } from './db.js';
 import { runCode } from './runner.js';
-import { callAI } from './ai.js';
 
 dotenv.config();
 initDatabase();
@@ -397,19 +396,6 @@ app.post('/api/run', authMiddleware, async (req, res) => {
   }
   const result = await runCode({ language, code });
   res.json(result);
-});
-
-// ======================== AI ASSISTANT ========================
-app.post('/api/ai', authMiddleware, async (req, res) => {
-  try {
-    const intRow = db.prepare(`SELECT config_json FROM integrations WHERE user_id = ? AND provider = 'ai'`).get(req.user.id);
-    const providerConfig = intRow ? JSON.parse(intRow.config_json) : null;
-    const out = await callAI({ ...req.body, providerConfig });
-    logAudit(req.user.id, 'AI_REQUEST', req.body?.mode || 'chat', `source=${out.source}`);
-    res.json(out);
-  } catch (err) {
-    res.status(502).json({ error: err.message || 'تعذر الاتصال بخدمة الذكاء الاصطناعي.' });
-  }
 });
 
 // ======================== PUBLISHING & HOSTING ========================

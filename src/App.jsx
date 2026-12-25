@@ -1,308 +1,478 @@
-import { useState, useEffect, useCallback } from 'react';
-import * as Icons from 'lucide-react';
-import { BrandLogo } from './components/Logo';
-import { AuthModal } from './components/AuthModal';
-import { NAV_GROUPS } from './lib/nav';
-import { api, getToken } from './lib/api';
-
-import { HomeView } from './views/HomeView';
-import { CodeEditorView } from './views/CodeEditorView';
-import { VisualBuilderView } from './views/VisualBuilderView';
-import { ProjectsView } from './views/ProjectsView';
-import { PreviewTestView } from './views/PreviewTestView';
-import { AIStudioView } from './views/AIStudioView';
-import { DatabasesView } from './views/DatabasesView';
-import { HostingSitesView } from './views/HostingSitesView';
+import { useState, useEffect, useMemo, useRef } from 'react';
+import CodeMirror from '@uiw/react-codemirror';
+import { html } from '@codemirror/lang-html';
+import { css } from '@codemirror/lang-css';
+import { javascript } from '@codemirror/lang-javascript';
+import { python } from '@codemirror/lang-python';
+import { php } from '@codemirror/lang-php';
+import { java } from '@codemirror/lang-java';
+import { cpp } from '@codemirror/lang-cpp';
+import { sql } from '@codemirror/lang-sql';
+import { json } from '@codemirror/lang-json';
+import { xml } from '@codemirror/lang-xml';
+import { oneDark } from '@codemirror/theme-one-dark';
 import {
-  DashboardView, FileManagerView, TemplatesView, AccountView, SettingsView, HelpCenterView, AdminPanelView
-} from './views/SecondaryViews';
+  Play, Columns2, Wand2, Plus, Trash2, Download, Upload, X, Terminal,
+  Sun, Moon, Languages, Monitor, Tablet, Smartphone, RotateCcw, FileCode2, FolderOpen
+} from 'lucide-react';
+import { BrandLogo } from './components/Logo';
+import { STARTER_TEMPLATES } from './lib/starterTemplates';
+import {
+  buildPreviewHtml, detectLanguage, formatCodeBasic, exportProjectZip, importProjectZip
+} from './lib/formatAndPreview';
 
-import { STARTER_TEMPLATES } from '../server/templates.js';
+const STORAGE_KEY = 'ebdaa_editor_files_v1';
+const STORAGE_NAME_KEY = 'ebdaa_editor_project_name_v1';
 
-const STATIC_TEMPLATES = STARTER_TEMPLATES.map((t) => ({ ...t, fileCount: t.files.length }));
+const DEFAULT_FILES = STARTER_TEMPLATES[0].files;
+
+function getLangExtension(lang) {
+  switch ((lang || '').toLowerCase()) {
+    case 'html': return html();
+    case 'css': return css();
+    case 'javascript': case 'js': return javascript({ jsx: true });
+    case 'typescript': case 'ts': return javascript({ typescript: true, jsx: true });
+    case 'python': return python();
+    case 'php': return php();
+    case 'java': return java();
+    case 'c': case 'cpp': return cpp();
+    case 'sql': return sql();
+    case 'json': return json();
+    case 'xml': return xml();
+    default: return html();
+  }
+}
+
+function loadSavedFiles() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+  } catch {
+    // ignore corrupt storage
+  }
+  return DEFAULT_FILES;
+}
 
 export default function App() {
-  const [view, setView] = useState('home');
   const [lang, setLang] = useState(() => localStorage.getItem('ebdaa_lang') || 'ar');
   const [theme, setTheme] = useState(() => localStorage.getItem('ebdaa_theme') || 'dark');
-  const [sidebarOpen, setSidebarOpen] = useState(false);
-
-  const [user, setUser] = useState(null);
-  const [authModal, setAuthModal] = useState(false);
-  const [templates, setTemplates] = useState(STATIC_TEMPLATES);
-  const [projects, setProjects] = useState([]);
-  const [sites, setSites] = useState([]);
-  const [activeProject, setActiveProject] = useState(null);
-  const [activeFiles, setActiveFiles] = useState([]);
-  const [notifications, setNotifications] = useState([]);
-  const [showNotif, setShowNotif] = useState(false);
-  const [toasts, setToasts] = useState([]);
-
   const isAr = lang === 'ar';
 
-  const toast = useCallback((msg, type = 'info') => {
-    const id = Date.now() + Math.random();
-    setToasts((prev) => [...prev, { id, msg, type }]);
-    setTimeout(() => setToasts((prev) => prev.filter((t) => t.id !== id)), 3500);
-  }, []);
+  const [projectName, setProjectName] = useState(() => localStorage.getItem(STORAGE_NAME_KEY) || 'مشروعي');
+  const [files, setFiles] = useState(loadSavedFiles);
+  const [openTabs, setOpenTabs] = useState(() => {
+    const init = loadSavedFiles();
+    return init.length ? [init[0].path] : [];
+  });
+  const [activePath, setActivePath] = useState(() => {
+    const init = loadSavedFiles();
+    return init.length ? init[0].path : '';
+  });
+
+  const [splitMode, setSplitMode] = useState(true);
+  const [showConsole, setShowConsole] = useState(true);
+  const [showSidebar, setShowSidebar] = useState(true);
+  const [device, setDevice] = useState('desktop');
+  const [previewKey, setPreviewKey] = useState(0);
+  const [consoleLogs, setConsoleLogs] = useState([]);
+  const [newFileName, setNewFileName] = useState('');
+  const [showNewFile, setShowNewFile] = useState(false);
+  const [toast, setToast] = useState('');
+  const zipInputRef = useRef(null);
+
+  const notify = (msg) => {
+    setToast(msg);
+    clearTimeout(notify._t);
+    notify._t = setTimeout(() => setToast(''), 2600);
+  };
 
   useEffect(() => {
     document.documentElement.lang = lang;
-    document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
+    document.documentElement.dir = isAr ? 'rtl' : 'ltr';
     localStorage.setItem('ebdaa_lang', lang);
-  }, [lang]);
+  }, [lang, isAr]);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
     localStorage.setItem('ebdaa_theme', theme);
   }, [theme]);
 
+  // Real auto-save to browser localStorage (no login required)
   useEffect(() => {
-    api('/api/templates')
-      .then((r) => {
-        if (r.templates?.length) setTemplates(r.templates);
-      })
-      .catch(() => setTemplates(STATIC_TEMPLATES));
-  }, []);
-
-  const loadUserWorkspace = useCallback(async () => {
     try {
-      const [pRes, sRes, nRes] = await Promise.all([
-        api('/api/projects'),
-        api('/api/sites'),
-        api('/api/notifications')
-      ]);
-      setProjects(pRes.projects || []);
-      setSites(sRes.sites || []);
-      setNotifications(nRes.notifications || []);
-      if (pRes.projects?.length && !activeProject) {
-        const d = await api(`/api/projects/${pRes.projects[0].id}`);
-        setActiveProject(d.project);
-        setActiveFiles(d.files || []);
-      }
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(files));
+      localStorage.setItem(STORAGE_NAME_KEY, projectName);
     } catch {
-      // handled silently when logged out
+      // ignore quota errors
     }
-  }, [activeProject]);
+  }, [files, projectName]);
 
   useEffect(() => {
-    if (getToken()) {
-      api('/api/auth/me')
-        .then((r) => { setUser(r.user); })
-        .catch(() => setUser(null));
-    }
+    const onMsg = (e) => {
+      if (e.data?.type === 'ebdaa-console') {
+        setConsoleLogs((prev) => [
+          ...prev.slice(-100),
+          { level: e.data.level, text: e.data.text, time: new Date().toLocaleTimeString() }
+        ]);
+      }
+    };
+    window.addEventListener('message', onMsg);
+    return () => window.removeEventListener('message', onMsg);
   }, []);
 
-  useEffect(() => {
-    if (user) loadUserWorkspace();
-    else { setProjects([]); setSites([]); setActiveProject(null); setActiveFiles([]); setNotifications([]); }
-  }, [user, loadUserWorkspace]);
+  const activeFile = useMemo(() => files.find((f) => f.path === activePath) || null, [files, activePath]);
+  const previewSrcDoc = useMemo(() => buildPreviewHtml(files), [files]);
 
-  const openProject = async (id, switchToEditor = false) => {
+  const openFile = (p) => {
+    setActivePath(p);
+    if (!openTabs.includes(p)) setOpenTabs((prev) => [...prev, p]);
+  };
+
+  const closeTab = (e, p) => {
+    e.stopPropagation();
+    const next = openTabs.filter((t) => t !== p);
+    setOpenTabs(next);
+    if (activePath === p) setActivePath(next[next.length - 1] || '');
+  };
+
+  const updateContent = (val) => {
+    setFiles((prev) => prev.map((f) => (f.path === activePath ? { ...f, content: val } : f)));
+  };
+
+  const handleRun = () => {
+    if (!activeFile) return;
+    const l = (activeFile.language || '').toLowerCase();
+    const time = new Date().toLocaleTimeString();
+
+    if (l === 'json') {
+      setShowConsole(true);
+      try {
+        const parsed = JSON.parse(activeFile.content);
+        setConsoleLogs((prev) => [...prev, { level: 'info', text: 'JSON صالح (Valid JSON): ' + Object.keys(parsed).length + ' keys', time }]);
+      } catch (err) {
+        setConsoleLogs((prev) => [...prev, { level: 'error', text: 'JSON Error: ' + err.message, time }]);
+      }
+      return;
+    }
+
+    if (l === 'xml') {
+      setShowConsole(true);
+      const parser = new DOMParser();
+      const doc = parser.parseFromString(activeFile.content, 'application/xml');
+      const errNode = doc.querySelector('parsererror');
+      setConsoleLogs((prev) => [
+        ...prev,
+        errNode
+          ? { level: 'error', text: 'XML Error: ' + errNode.textContent.slice(0, 180), time }
+          : { level: 'info', text: 'XML صالح (Well-formed XML)', time }
+      ]);
+      return;
+    }
+
+    // HTML / CSS / JS live preview refresh
+    setSplitMode(true);
+    setPreviewKey((k) => k + 1);
+    setConsoleLogs((prev) => [...prev, { level: 'info', text: isAr ? '▶ تم تحديث المعاينة المباشرة.' : '▶ Live preview refreshed.', time }]);
+  };
+
+  const handleCreateFile = (e) => {
+    e.preventDefault();
+    const cleaned = newFileName.trim().replace(/^\/+/, '');
+    if (!cleaned) return;
+    if (files.some((f) => f.path === cleaned)) {
+      openFile(cleaned);
+      setNewFileName('');
+      setShowNewFile(false);
+      return;
+    }
+    const detected = detectLanguage(cleaned);
+    setFiles((prev) => [...prev, { path: cleaned, language: detected, content: '' }]);
+    setNewFileName('');
+    setShowNewFile(false);
+    openFile(cleaned);
+    notify(isAr ? `تم إنشاء ${cleaned}` : `Created ${cleaned}`);
+  };
+
+  const handleDeleteFile = (p) => {
+    if (files.length <= 1) {
+      notify(isAr ? 'يجب إبقاء ملف واحد على الأقل.' : 'At least one file is required.');
+      return;
+    }
+    if (!window.confirm(isAr ? `حذف الملف ${p}؟` : `Delete ${p}?`)) return;
+    const next = files.filter((f) => f.path !== p);
+    setFiles(next);
+    setOpenTabs((t) => t.filter((x) => x !== p));
+    if (activePath === p) setActivePath(next[0]?.path || '');
+    notify(isAr ? `تم حذف ${p}` : `Deleted ${p}`);
+  };
+
+  const handleLoadTemplate = (tplId) => {
+    if (!tplId) return;
+    const tpl = STARTER_TEMPLATES.find((t) => t.id === tplId);
+    if (!tpl) return;
+    if (!window.confirm(isAr ? `استبدال الملفات الحالية بقالب "${tpl.title_ar}"؟` : `Replace current files with "${tpl.title_en}"?`)) return;
+    const cloned = tpl.files.map((f) => ({ ...f }));
+    setFiles(cloned);
+    setProjectName(isAr ? tpl.title_ar : tpl.title_en);
+    setOpenTabs(cloned[0] ? [cloned[0].path] : []);
+    setActivePath(cloned[0]?.path || '');
+    setPreviewKey((k) => k + 1);
+    notify(isAr ? `تم تحميل قالب: ${tpl.title_ar}` : `Loaded: ${tpl.title_en}`);
+  };
+
+  const handleImportZip = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
     try {
-      const d = await api(`/api/projects/${id}`);
-      setActiveProject(d.project);
-      setActiveFiles(d.files || []);
-      if (switchToEditor) setView('editor');
+      const extracted = await importProjectZip(file);
+      if (!extracted.length) {
+        notify(isAr ? 'ملف ZIP فارغ.' : 'ZIP file is empty.');
+        return;
+      }
+      setFiles(extracted);
+      setProjectName(file.name.replace(/\.zip$/i, ''));
+      setOpenTabs([extracted[0].path]);
+      setActivePath(extracted[0].path);
+      setPreviewKey((k) => k + 1);
+      notify(isAr ? `تم استيراد ${extracted.length} ملفاً` : `Imported ${extracted.length} files`);
     } catch (err) {
-      toast(err.message, 'error');
+      notify(err.message);
+    } finally {
+      e.target.value = '';
     }
   };
 
-  const handleUseTemplate = async (tpl) => {
-    if (!user) { setAuthModal(true); return; }
-    try {
-      const res = await api('/api/projects', {
-        method: 'POST',
-        body: { name: isAr ? tpl.title_ar : tpl.title_en, description: isAr ? tpl.description_ar : tpl.description_en, templateId: tpl.id }
-      });
-      await loadUserWorkspace();
-      await openProject(res.project.id, true);
-      toast(isAr ? `تم إنشاء مشروع من قالب "${tpl.title_ar}"` : `Created project from ${tpl.title_en}`);
-    } catch (err) {
-      toast(err.message, 'error');
-    }
+  const handleReset = () => {
+    if (!window.confirm(isAr ? 'إعادة ضبط المحرر إلى الملفات الافتراضية؟' : 'Reset editor to starter files?')) return;
+    const cloned = DEFAULT_FILES.map((f) => ({ ...f }));
+    setFiles(cloned);
+    setProjectName('متجر إبداع تك');
+    setOpenTabs([cloned[0].path]);
+    setActivePath(cloned[0].path);
+    setConsoleLogs([]);
+    setPreviewKey((k) => k + 1);
+    notify(isAr ? 'تمت إعادة الضبط' : 'Editor reset');
   };
 
-  const unreadCount = notifications.filter((n) => !n.is_read).length;
-
-  const navigate = (nextView) => {
-    setView(nextView);
-    setSidebarOpen(false);
-    setShowNotif(false);
-  };
-
-  const renderView = () => {
-    switch (view) {
-      case 'home':
-        return <HomeView lang={lang} projects={projects} sites={sites} templates={templates} onNavigate={navigate} onUseTemplate={handleUseTemplate} />;
-      case 'dashboard':
-        return <DashboardView lang={lang} user={user} projects={projects} sites={sites} onNavigate={navigate} onOpenProject={openProject} onRequireAuth={() => setAuthModal(true)} />;
-      case 'editor':
-        return <CodeEditorView project={activeProject} files={activeFiles} setFiles={setActiveFiles} theme={theme} lang={lang} onToast={toast} onOpenProjects={() => navigate('projects')} onRefreshProject={() => activeProject && openProject(activeProject.id)} />;
-      case 'files':
-        return <FileManagerView project={activeProject} files={activeFiles} lang={lang} onOpenEditor={() => navigate('editor')} />;
-      case 'projects':
-        return <ProjectsView user={user} projects={projects} activeProject={activeProject} activeFiles={activeFiles} lang={lang} onRefresh={loadUserWorkspace} onOpenProject={openProject} onToast={toast} onRequireAuth={() => setAuthModal(true)} />;
-      case 'new-site':
-        return (
-          <div className="content-wrap">
-            <div className="page-head">
-              <div>
-                <h1>{isAr ? 'إنشاء موقع جديد' : 'Create a New Website'}</h1>
-                <p>{isAr ? 'اختر الطريقة المناسبة لبدء موقعك الآن.' : 'Choose how you want to start your website.'}</p>
-              </div>
-            </div>
-            <div className="grid-3">
-              <div className="card card-hover" style={{ cursor: 'pointer' }} onClick={() => navigate('ai')}>
-                <div className="stat-icon" style={{ background: 'var(--accent-soft)', color: '#a78bfa', marginBottom: '0.8rem' }}><Icons.Sparkles size={22} /></div>
-                <h3>{isAr ? 'صانع المواقع الذكي (AI)' : 'Smart AI Builder'}</h3>
-                <p style={{ color: 'var(--text-muted)', fontSize: '0.88rem' }}>{isAr ? 'اكتب وصفاً عربياً وسيتم إنشاء الموقع الكامل لك.' : 'Describe your site and generate files instantly.'}</p>
-              </div>
-              <div className="card card-hover" style={{ cursor: 'pointer' }} onClick={() => navigate('builder')}>
-                <div className="stat-icon" style={{ marginBottom: '0.8rem' }}><Icons.Blocks size={22} /></div>
-                <h3>{isAr ? 'التصميم بالسحب والإفلات' : 'Visual Drag & Drop'}</h3>
-                <p style={{ color: 'var(--text-muted)', fontSize: '0.88rem' }}>{isAr ? 'ابنِ الصفحات بصرياً وصدّرها إلى HTML وCSS.' : 'Compose layouts visually and export HTML/CSS.'}</p>
-              </div>
-              <div className="card card-hover" style={{ cursor: 'pointer' }} onClick={() => navigate('templates')}>
-                <div className="stat-icon" style={{ background: 'var(--success-soft)', color: '#34d399', marginBottom: '0.8rem' }}><Icons.LayoutTemplate size={22} /></div>
-                <h3>{isAr ? 'من قالب جاهز' : 'Start from Template'}</h3>
-                <p style={{ color: 'var(--text-muted)', fontSize: '0.88rem' }}>{isAr ? 'متجر، SaaS، معرض أعمال، أو Python/SQL.' : 'E-commerce, SaaS, Portfolio, or Python/SQL.'}</p>
-              </div>
-            </div>
-          </div>
-        );
-      case 'builder':
-        return <VisualBuilderView project={activeProject} lang={lang} onToast={toast} onFilesUpdated={() => activeProject && openProject(activeProject.id)} onOpenEditor={() => navigate('editor')} />;
-      case 'preview':
-        return <PreviewTestView project={activeProject} files={activeFiles} lang={lang} onToast={toast} />;
-      case 'ai':
-        return <AIStudioView user={user} lang={lang} onToast={toast} onRequireAuth={() => setAuthModal(true)} onProjectCreated={async (id) => { await loadUserWorkspace(); await openProject(id, true); }} />;
-      case 'databases':
-        return <DatabasesView user={user} lang={lang} onToast={toast} onRequireAuth={() => setAuthModal(true)} />;
-      case 'sites':
-        return <HostingSitesView mode="sites" user={user} projects={projects} sites={sites} lang={lang} onRefreshSites={loadUserWorkspace} onToast={toast} onRequireAuth={() => setAuthModal(true)} onGoSettings={() => navigate('settings')} />;
-      case 'hosting':
-        return <HostingSitesView mode="hosting" user={user} projects={projects} sites={sites} lang={lang} onRefreshSites={loadUserWorkspace} onToast={toast} onRequireAuth={() => setAuthModal(true)} onGoSettings={() => navigate('settings')} />;
-      case 'templates':
-        return <TemplatesView templates={templates} lang={lang} onUseTemplate={handleUseTemplate} />;
-      case 'marketplace':
-        return <TemplatesView marketplace templates={templates} lang={lang} onUseTemplate={handleUseTemplate} />;
-      case 'account':
-        return <AccountView user={user} lang={lang} onUserChange={setUser} onLogout={() => setUser(null)} onToast={toast} onRequireAuth={() => setAuthModal(true)} />;
-      case 'settings':
-        return <SettingsView user={user} lang={lang} onToast={toast} onRequireAuth={() => setAuthModal(true)} />;
-      case 'help':
-        return <HelpCenterView lang={lang} />;
-      case 'admin':
-        return <AdminPanelView lang={lang} />;
-      default:
-        return <HomeView lang={lang} projects={projects} sites={sites} templates={templates} onNavigate={navigate} onUseTemplate={handleUseTemplate} />;
-    }
-  };
+  const deviceWidth = device === 'mobile' ? '390px' : device === 'tablet' ? '768px' : '100%';
 
   return (
-    <div className="app-shell">
-      <div className={`sidebar-overlay ${sidebarOpen ? 'open' : ''}`} onClick={() => setSidebarOpen(false)} />
-
-      <aside className={`sidebar ${sidebarOpen ? 'open' : ''}`}>
-        <div className="sidebar-head">
-          <BrandLogo onClick={() => navigate('home')} />
+    <div className="editor-only-shell">
+      <header className="editor-topbar">
+        <div className="topbar-left">
+          <BrandLogo onClick={() => setPreviewKey((k) => k + 1)} />
+          <button
+            className="btn btn-ghost btn-icon"
+            onClick={() => setShowSidebar((s) => !s)}
+            title={isAr ? 'إظهار/إخفاء الملفات' : 'Toggle Files'}
+          >
+            <FolderOpen size={17} />
+          </button>
+          <select
+            className="select editor-template-select"
+            defaultValue=""
+            onChange={(e) => { handleLoadTemplate(e.target.value); e.target.value = ''; }}
+            aria-label={isAr ? 'قوالب جاهزة' : 'Templates'}
+          >
+            <option value="" disabled>{isAr ? 'تحميل قالب...' : 'Load Template...'}</option>
+            {STARTER_TEMPLATES.map((t) => (
+              <option key={t.id} value={t.id}>{isAr ? t.title_ar : t.title_en}</option>
+            ))}
+          </select>
         </div>
-        <nav className="sidebar-nav">
-          {NAV_GROUPS.map((group) => (
-            <div key={group.label_en}>
-              <div className="nav-group-label">{isAr ? group.label_ar : group.label_en}</div>
-              {group.items
-                .filter((it) => !it.adminOnly || user?.role === 'admin')
-                .map((it) => {
-                  const Icon = Icons[it.icon] || Icons.Circle;
-                  return (
-                    <button
-                      key={it.id}
-                      id={`nav-${it.id}`}
-                      className={`nav-item ${view === it.id ? 'active' : ''}`}
-                      onClick={() => navigate(it.id)}
-                    >
-                      <Icon size={17} />
-                      <span>{isAr ? it.ar : it.en}</span>
-                    </button>
-                  );
-                })}
+
+        <div className="topbar-right">
+          <button className="btn btn-primary btn-sm" onClick={handleRun}>
+            <Play size={14} /> {isAr ? 'تشغيل' : 'Run'}
+          </button>
+          <button
+            className="btn btn-sm"
+            onClick={() => activeFile && updateContent(formatCodeBasic(activeFile.content, activeFile.language))}
+            title={isAr ? 'تنسيق الكود' : 'Format Code'}
+          >
+            <Wand2 size={14} /> <span className="hide-sm">{isAr ? 'تنسيق' : 'Format'}</span>
+          </button>
+          <input ref={zipInputRef} type="file" accept=".zip" hidden onChange={handleImportZip} />
+          <button className="btn btn-sm" onClick={() => zipInputRef.current?.click()} title={isAr ? 'استيراد ZIP' : 'Import ZIP'}>
+            <Upload size={14} />
+          </button>
+          <button className="btn btn-sm" onClick={() => exportProjectZip(projectName, files)} title={isAr ? 'تصدير ZIP' : 'Export ZIP'}>
+            <Download size={14} /> <span className="hide-sm">ZIP</span>
+          </button>
+          <button className={`btn btn-sm ${splitMode ? 'btn-primary' : ''}`} onClick={() => setSplitMode((s) => !s)} title={isAr ? 'معاينة' : 'Preview'}>
+            <Columns2 size={14} />
+          </button>
+          <button className={`btn btn-sm ${showConsole ? 'btn-primary' : ''}`} onClick={() => setShowConsole((s) => !s)} title="Console">
+            <Terminal size={14} />
+          </button>
+          <button className="btn btn-ghost btn-icon" onClick={handleReset} title={isAr ? 'إعادة ضبط' : 'Reset'}>
+            <RotateCcw size={15} />
+          </button>
+          <button className="btn btn-ghost btn-sm" onClick={() => setLang((l) => (l === 'ar' ? 'en' : 'ar'))} title="Language">
+            <Languages size={15} /> {isAr ? 'EN' : 'عربي'}
+          </button>
+          <button className="btn btn-ghost btn-icon" onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))} title="Theme">
+            {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
+          </button>
+        </div>
+      </header>
+
+      <div className={`ide-root standalone ${showSidebar ? '' : 'no-sidebar'}`}>
+        {showSidebar && (
+          <aside className="ide-sidebar">
+            <div className="ide-sidebar-head">
+              <input
+                className="project-name-input"
+                value={projectName}
+                onChange={(e) => setProjectName(e.target.value)}
+                title={isAr ? 'اسم المشروع' : 'Project name'}
+              />
+              <button className="btn btn-ghost btn-icon" style={{ width: 28, height: 28 }} title={isAr ? 'ملف جديد' : 'New File'} onClick={() => setShowNewFile((s) => !s)}>
+                <Plus size={15} />
+              </button>
             </div>
-          ))}
-        </nav>
-        <div className="sidebar-foot">
-          {user ? (
-            <button className="btn" style={{ width: '100%', justifyContent: 'space-between' }} onClick={() => navigate('account')}>
-              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{user.name}</span>
-              <span className="badge badge-blue">{user.role}</span>
-            </button>
-          ) : (
-            <button className="btn btn-primary" style={{ width: '100%' }} onClick={() => setAuthModal(true)}>
-              <Icons.LogIn size={16} /> {isAr ? 'تسجيل الدخول' : 'Sign In'}
-            </button>
-          )}
-        </div>
-      </aside>
 
-      <div className="main-area">
-        <header className="topbar">
-          <div className="topbar-left">
-            <button className="btn btn-ghost btn-icon mobile-menu-btn" onClick={() => setSidebarOpen((s) => !s)} aria-label="Menu">
-              <Icons.Menu size={20} />
-            </button>
-            {activeProject && (
-              <span className="badge badge-blue" style={{ maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                {activeProject.name}
-              </span>
+            {showNewFile && (
+              <form onSubmit={handleCreateFile} style={{ padding: '0.5rem', borderBottom: '1px solid var(--border)', display: 'flex', gap: '0.3rem' }}>
+                <input
+                  className="input"
+                  dir="ltr"
+                  placeholder="app.js"
+                  value={newFileName}
+                  onChange={(e) => setNewFileName(e.target.value)}
+                  style={{ padding: '0.3rem 0.5rem', fontSize: '0.8rem' }}
+                  autoFocus
+                />
+                <button type="submit" className="btn btn-primary btn-sm">+</button>
+              </form>
             )}
+
+            <div className="ide-files">
+              {files.map((f) => (
+                <div key={f.path} className={`ide-file-row ${f.path === activePath ? 'active' : ''}`} onClick={() => openFile(f.path)}>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    <FileCode2 size={13} style={{ flexShrink: 0, opacity: 0.75 }} />
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{f.path}</span>
+                  </span>
+                  <button
+                    className="btn btn-ghost btn-icon"
+                    style={{ width: 22, height: 22 }}
+                    title={isAr ? 'حذف' : 'Delete'}
+                    onClick={(e) => { e.stopPropagation(); handleDeleteFile(f.path); }}
+                  >
+                    <Trash2 size={12} />
+                  </button>
+                </div>
+              ))}
+            </div>
+
+            <div className="ide-sidebar-foot">
+              <span className="badge badge-blue mono">{activeFile?.language || 'text'}</span>
+              <span style={{ fontSize: '0.72rem', color: 'var(--text-soft)' }}>
+                {isAr ? 'حفظ تلقائي محلي' : 'Auto-saved locally'}
+              </span>
+            </div>
+          </aside>
+        )}
+
+        <main className="ide-main">
+          <div className="ide-tabs">
+            {openTabs.map((t) => (
+              <button key={t} className={`ide-tab ${t === activePath ? 'active' : ''}`} onClick={() => setActivePath(t)}>
+                <span>{t}</span>
+                <X size={12} onClick={(e) => closeTab(e, t)} />
+              </button>
+            ))}
           </div>
-          <div className="topbar-right">
-            <button className="btn btn-ghost btn-sm" onClick={() => setLang((l) => (l === 'ar' ? 'en' : 'ar'))} title="Switch Language">
-              <Icons.Languages size={16} /> {isAr ? 'EN' : 'عربي'}
-            </button>
-            <button className="btn btn-ghost btn-icon" onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))} title="Toggle Theme">
-              {theme === 'dark' ? <Icons.Sun size={18} /> : <Icons.Moon size={18} />}
-            </button>
-            {user && (
-              <div style={{ position: 'relative' }}>
-                <button className="btn btn-ghost btn-icon" onClick={() => { setShowNotif((s) => !s); if (unreadCount) { api('/api/notifications/read-all', { method: 'POST' }).then(() => setNotifications((ns) => ns.map((n) => ({ ...n, is_read: 1 })))); } }}>
-                  <Icons.Bell size={18} />
-                  {unreadCount > 0 && <span style={{ position: 'absolute', top: 4, insetInlineEnd: 4, width: 8, height: 8, borderRadius: 99, background: '#ef4444' }} />}
-                </button>
-                {showNotif && (
-                  <div className="card" style={{ position: 'absolute', top: 42, insetInlineEnd: 0, width: 290, zIndex: 50, maxHeight: 320, overflowY: 'auto' }}>
-                    <strong style={{ display: 'block', marginBottom: '0.5rem' }}>{isAr ? 'الإشعارات' : 'Notifications'}</strong>
-                    {notifications.length === 0 ? <p style={{ color: 'var(--text-soft)', fontSize: '0.84rem' }}>{isAr ? 'لا توجد إشعارات.' : 'No notifications.'}</p> : notifications.map((n) => (
-                      <div key={n.id} style={{ padding: '0.5rem 0', borderBottom: '1px solid var(--border)', fontSize: '0.82rem' }}>
-                        <strong>{n.title}</strong>
-                        <div style={{ color: 'var(--text-muted)' }}>{n.body}</div>
-                      </div>
-                    ))}
+
+          <div className={`ide-workspace ${splitMode ? 'split' : ''}`}>
+            <div className="ide-editor-pane">
+              <div className="ide-editor-scroll">
+                {activeFile ? (
+                  <CodeMirror
+                    value={activeFile.content}
+                    height="100%"
+                    theme={theme === 'dark' ? oneDark : 'light'}
+                    extensions={[getLangExtension(activeFile.language)]}
+                    onChange={updateContent}
+                    basicSetup={{
+                      lineNumbers: true,
+                      highlightActiveLineGutter: true,
+                      foldGutter: true,
+                      autocompletion: true,
+                      searchKeymap: true,
+                      bracketMatching: true,
+                      closeBrackets: true
+                    }}
+                  />
+                ) : (
+                  <div style={{ padding: '2rem', color: 'var(--text-soft)', textAlign: 'center' }}>
+                    {isAr ? 'افتح ملفاً من القائمة الجانبية' : 'Select a file from the sidebar'}
                   </div>
                 )}
               </div>
+            </div>
+
+            {splitMode && (
+              <div className="ide-preview-pane">
+                <div className="preview-toolbar">
+                  <span style={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-muted)' }}>
+                    {isAr ? 'معاينة مباشرة' : 'Live Preview'}
+                  </span>
+                  <div style={{ display: 'flex', gap: '0.25rem' }}>
+                    <button className={`btn btn-ghost btn-icon ${device === 'desktop' ? 'active-dev' : ''}`} style={{ width: 26, height: 26 }} onClick={() => setDevice('desktop')} title="Desktop"><Monitor size={13} /></button>
+                    <button className={`btn btn-ghost btn-icon ${device === 'tablet' ? 'active-dev' : ''}`} style={{ width: 26, height: 26 }} onClick={() => setDevice('tablet')} title="Tablet"><Tablet size={13} /></button>
+                    <button className={`btn btn-ghost btn-icon ${device === 'mobile' ? 'active-dev' : ''}`} style={{ width: 26, height: 26 }} onClick={() => setDevice('mobile')} title="Mobile"><Smartphone size={13} /></button>
+                  </div>
+                </div>
+                <div className="preview-stage">
+                  <iframe
+                    key={previewKey}
+                    title="EBDaa Tech Live Preview"
+                    className="ide-preview-frame"
+                    style={{ width: deviceWidth, maxWidth: '100%', margin: '0 auto', borderRadius: device === 'desktop' ? 0 : 10, boxShadow: device === 'desktop' ? 'none' : '0 8px 24px rgba(0,0,0,0.35)' }}
+                    sandbox="allow-scripts allow-modals allow-forms"
+                    srcDoc={previewSrcDoc}
+                  />
+                </div>
+              </div>
             )}
           </div>
-        </header>
 
-        <main className={view === 'editor' ? 'content-wrap flush' : ''}>
-          {renderView()}
+          {showConsole && (
+            <div className="ide-console">
+              <div className="ide-console-head">
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}><Terminal size={13} /> Console</span>
+                <button className="btn btn-ghost btn-sm" style={{ padding: '0.1rem 0.5rem', color: '#94a3b8' }} onClick={() => setConsoleLogs([])}>
+                  {isAr ? 'مسح' : 'Clear'}
+                </button>
+              </div>
+              <div className="ide-console-body">
+                {consoleLogs.length === 0 ? (
+                  <span style={{ color: '#64748b' }}>
+                    {isAr ? 'اكتب كودك في المحرر وسيظهر ناتج المعاينة ورسائل console.log هنا مباشرة. (Ctrl+F للبحث والاستبدال)' : 'Edit your code to see live preview & console output here. (Ctrl+F to find & replace)'}
+                  </span>
+                ) : (
+                  consoleLogs.map((l, i) => (
+                    <div key={i} style={{ color: l.level === 'error' ? '#f87171' : l.level === 'warn' ? '#fbbf24' : l.level === 'info' ? '#60a5fa' : '#e2e8f0', marginBottom: 4 }}>
+                      {l.time ? `[${l.time}] ` : ''}{l.text}
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
         </main>
       </div>
 
-      {authModal && (
-        <AuthModal lang={lang} onClose={() => setAuthModal(false)} onSuccess={(u) => { setUser(u); toast(isAr ? `أهلاً بك يا ${u.name}!` : `Welcome, ${u.name}!`); }} />
+      {toast && (
+        <div className="toast-stack">
+          <div className="toast" style={{ borderColor: 'var(--primary)' }}>{toast}</div>
+        </div>
       )}
-
-      <div className="toast-stack">
-        {toasts.map((t) => (
-          <div key={t.id} className="toast" style={{ borderColor: t.type === 'error' ? 'var(--danger)' : 'var(--primary)' }}>
-            {t.msg}
-          </div>
-        ))}
-      </div>
     </div>
   );
 }
