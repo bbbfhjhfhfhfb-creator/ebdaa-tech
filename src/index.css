@@ -335,6 +335,8 @@ tr:hover td { background: var(--bg-hover); }
   color: #f8fafc;
 }
 .hero-banner h1 { font-size: clamp(1.75rem, 3.2vw, 2.65rem); font-weight: 800; margin: 0 0 0.8rem; line-height: 1.25; color: #ffffff; }
+.hero-banner .brand-text strong { color: #ffffff; }
+.hero-banner .brand-text span { color: #cbd5e1; }
 .hero-banner p { color: #cbd5e1; font-size: 1rem; margin: 0 0 1.4rem; max-width: 560px; }
 .hero-actions { display: flex; flex-wrap: wrap; gap: 0.65rem; }
 .hero-media {
